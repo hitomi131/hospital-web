@@ -20,3 +20,4 @@ _snapshots/
 *.sqlite3
 *.sqlite3-journal
 pgdata/
+backups/
