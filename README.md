@@ -38,6 +38,36 @@ docker compose ps
 
 Для просмотра логов используйте `docker compose logs -f web nginx db`. Остановка `docker compose down` сохраняет данные в volumes; `docker compose down -v` удаляет volumes, включая базу, и использовать эту команду для обычной остановки нельзя.
 
+## Мониторинг и резервное копирование
+
+Мониторинг запускается отдельным Compose-файлом после основного приложения, чтобы сервисы Prometheus, Grafana и exporters подключились к внутренней сети `hospital-web_data`:
+
+```bash
+mkdir -p backups
+docker compose -f compose.yaml -f compose.monitoring.yaml config --quiet
+docker compose -f compose.yaml -f compose.monitoring.yaml up -d
+docker compose -f compose.yaml -f compose.monitoring.yaml ps
+```
+
+Перед запуском задайте в локальном `.env` уникальный `GRAFANA_PASSWORD`. Не используйте значение из `.env.example` и не отправляйте пароль в Git. Grafana и Prometheus привязаны к loopback VM на портах `3000` и `9090`; не меняйте адреса на `0.0.0.0` и не пробрасывайте эти порты через роутер.
+
+Для просмотра с Windows откройте SSH-туннель после настройки VirtualBox-проброса SSH (порт хоста `2222` → порт VM `22`):
+
+```powershell
+ssh -p 2222 -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@127.0.0.1
+```
+
+Пока это окно PowerShell открыто, Grafana доступна по `http://127.0.0.1:3000`, Prometheus — по `http://127.0.0.1:9090`. Логин Grafana — `admin`; пароль берётся из `.env`. Prometheus загружает правила из `monitoring/rules.yml`; их состояние видно в разделе Alerts, но отправка уведомлений требует отдельной настройки Alertmanager.
+
+Резервные копии создаются контейнером `pg-backup` ежедневно в 03:00 по Москве в `~/hospital-web/backups`; хранятся последние 7 дней. Это копии на том же диске VM, а не внешняя резервная копия. Не удаляйте и не очищайте каталог `backups`, пока не проверили, что нужная копия существует и восстановление проверено отдельно.
+
+Полезные команды:
+
+```bash
+docker compose -f compose.yaml -f compose.monitoring.yaml logs --tail=100 prometheus grafana pg-backup
+ls -lh backups
+```
+
 После входа администратора откройте `/admin/`, создайте учётные записи врачей и назначьте им роль «Врач». Регистрация на сайте создаёт только пациентские учётные записи.
 
 ## Публичная часть сайта
