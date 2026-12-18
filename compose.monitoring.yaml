@@ -13,7 +13,7 @@ services:
       - '--storage.tsdb.retention.time=15d'
     networks:
       - monitoring_data
-
+      - monitoring_edge
   grafana:
     image: grafana/grafana:latest
     restart: unless-stopped
@@ -25,11 +25,12 @@ services:
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
     ports:
-      - "127.0.0.1:3000:3000"
+      - "0.0.0.0:3000:3000"
     depends_on:
       - prometheus
     networks:
       - monitoring_data
+      - monitoring_edge
     # Доступ к Grafana только через loopback VM и SSH-туннель.
 
   node-exporter:
@@ -97,3 +98,6 @@ networks:
   monitoring_data:
     external: true
     name: hospital-web_data # Проверить название сети через `docker network ls`, обычно это <папка>_data
+  monitoring_edge:
+    driver: bridge
+    internal: false
