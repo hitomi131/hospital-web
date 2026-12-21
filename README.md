@@ -100,3 +100,27 @@ Remove-Item -LiteralPath $fixture
 Экспорт включает пользователей и связанные записи приложения; пароли пользователей переносятся в виде уже сохранённых хешей. Сам файл экспорта содержит персональные данные — храните его только временно и удалите после успешной сверки. Не переключайте production на PostgreSQL до проверки количества записей и входа тестового пользователя.
 
 Настройки из локального `.env` загружаются автоматически библиотекой `python-dotenv`. Скопируйте `.env.example` в `.env`, задайте собственные секреты и не добавляйте `.env` в Git.
+
+## CI/CD (GitHub Actions)
+
+Workflow: `.github/workflows/ci.yml`.
+
+### Что проверяется на Pull Request в `devops/docker-compose`
+
+1. **Конфигурация Compose** — `docker compose config --quiet` для `compose.yaml` (сервисы `db`, `migrate`, `web`, `nginx`) и отдельно для `compose.monitoring.yaml` (Prometheus, Grafana, экспортеры). Для приложения `.env` собирается копированием `.env.example`; для мониторинга подставляются фиктивные `GRAFANA_PASSWORD`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`.
+2. **Django** — `python manage.py check`, `python manage.py makemigrations --check --dry-run` (ловит изменения моделей без миграций), `python manage.py migrate --noinput` на SQLite.
+3. **Сборка Docker-образа** — `docker build` из корня репозитория, без публикации.
+
+### Публикация
+
+Выполняется только при `push` в `devops/docker-compose` (после merge Pull Request). Образ публикуется в GitHub Container Registry:
+
+- `ghcr.io/<owner>/<repo>:<commit-sha>` — версия, привязанная к коммиту;
+- `ghcr.io/<owner>/<repo>:devops-docker-compose` — плавающий тег ветки.
+
+Pull Request публикацию не выполняет. Деплой на VM workflow не делает — образ только публикуется.
+
+### Где смотреть результат
+
+- Логи проверок — вкладка **Actions** в репозитории → запуск `CI` для PR или коммита.
+- Опубликованные образы — вкладка **Packages** → пакет с именем репозитория.
