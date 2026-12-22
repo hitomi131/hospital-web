@@ -1,0 +1,98 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - devops/docker-compose
+
+concurrency:
+  group: deploy-devops-docker-compose
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: Deploy to VM
+    runs-on: [self-hosted, Linux, X64]
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'devops/docker-compose'
+    env:
+      APP_DIR: /home/user/hospital-web
+      IMAGE_NAME: ghcr.io/hitomi131/hospital-web
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Checkout deployed commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Copy deploy files to app directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$APP_DIR/deploy"
+          cp -f compose.deploy.yaml "$APP_DIR/compose.deploy.yaml"
+          cp -f deploy/nginx.conf "$APP_DIR/deploy/nginx.conf"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull image for commit
+        shell: bash
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          set -euo pipefail
+          docker compose -f compose.deploy.yaml pull web migrate
+
+      - name: Run migrations
+        shell: bash
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          set -euo pipefail
+          docker compose -f compose.deploy.yaml up -d --force-recreate migrate
+          docker compose -f compose.deploy.yaml wait migrate
+
+      - name: Update web and nginx
+        shell: bash
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          set -euo pipefail
+          docker compose -f compose.deploy.yaml up -d web nginx
+
+      - name: Check site on :8080
+        shell: bash
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 12); do
+            if command -v curl >/dev/null 2>&1; then
+              curl -fsS --max-time 5 http://127.0.0.1:8080/login/ >/dev/null && {
+                echo "OK: site responds on :8080"
+                exit 0
+              }
+            else
+              wget -qO- --timeout=5 http://127.0.0.1:8080/login/ >/dev/null && {
+                echo "OK: site responds on :8080"
+                exit 0
+              }
+            fi
+            echo "Attempt $i/12 failed, retrying in 5s..."
+            sleep 5
+          done
+          echo "ERROR: site did not respond on :8080" >&2
+          docker compose -f compose.deploy.yaml ps
+          docker compose -f compose.deploy.yaml logs --tail=100 web nginx migrate
+          exit 1
