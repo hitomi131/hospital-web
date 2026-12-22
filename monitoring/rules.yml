@@ -1,0 +1,20 @@
+groups:
+  - name: basic_alerts
+    rules:
+      # Алерт: сайт или база недоступны (up == 0)
+      - alert: InstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Сервис {{ $labels.instance }} недоступен"
+
+      # Алерт: осталось меньше 10% свободного места на диске
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Мало места на диске на {{ $labels.instance }}"

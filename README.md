@@ -38,6 +38,36 @@ docker compose ps
 
 Для просмотра логов используйте `docker compose logs -f web nginx db`. Остановка `docker compose down` сохраняет данные в volumes; `docker compose down -v` удаляет volumes, включая базу, и использовать эту команду для обычной остановки нельзя.
 
+## Мониторинг и резервное копирование
+
+Мониторинг запускается отдельным Compose-файлом после основного приложения, чтобы сервисы Prometheus, Grafana и exporters подключились к внутренней сети `hospital-web_data`:
+
+```bash
+mkdir -p backups
+docker compose -f compose.yaml -f compose.monitoring.yaml config --quiet
+docker compose -f compose.yaml -f compose.monitoring.yaml up -d
+docker compose -f compose.yaml -f compose.monitoring.yaml ps
+```
+
+Перед запуском задайте в локальном `.env` уникальный `GRAFANA_PASSWORD`. Не используйте значение из `.env.example` и не отправляйте пароль в Git. Grafana и Prometheus привязаны к loopback VM на портах `3000` и `9090`; не меняйте адреса на `0.0.0.0` и не пробрасывайте эти порты через роутер.
+
+Для просмотра с Windows откройте SSH-туннель после настройки VirtualBox-проброса SSH (порт хоста `2222` → порт VM `22`):
+
+```powershell
+ssh -p 2222 -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@127.0.0.1
+```
+
+Пока это окно PowerShell открыто, Grafana доступна по `http://127.0.0.1:3000`, Prometheus — по `http://127.0.0.1:9090`. Логин Grafana — `admin`; пароль берётся из `.env`. Prometheus загружает правила из `monitoring/rules.yml`; их состояние видно в разделе Alerts, но отправка уведомлений требует отдельной настройки Alertmanager.
+
+Резервные копии создаются контейнером `pg-backup` ежедневно в 03:00 по Москве в `~/hospital-web/backups`; хранятся последние 7 дней. Это копии на том же диске VM, а не внешняя резервная копия. Не удаляйте и не очищайте каталог `backups`, пока не проверили, что нужная копия существует и восстановление проверено отдельно.
+
+Полезные команды:
+
+```bash
+docker compose -f compose.yaml -f compose.monitoring.yaml logs --tail=100 prometheus grafana pg-backup
+ls -lh backups
+```
+
 После входа администратора откройте `/admin/`, создайте учётные записи врачей и назначьте им роль «Врач». Регистрация на сайте создаёт только пациентские учётные записи.
 
 ## Публичная часть сайта
@@ -70,3 +100,27 @@ Remove-Item -LiteralPath $fixture
 Экспорт включает пользователей и связанные записи приложения; пароли пользователей переносятся в виде уже сохранённых хешей. Сам файл экспорта содержит персональные данные — храните его только временно и удалите после успешной сверки. Не переключайте production на PostgreSQL до проверки количества записей и входа тестового пользователя.
 
 Настройки из локального `.env` загружаются автоматически библиотекой `python-dotenv`. Скопируйте `.env.example` в `.env`, задайте собственные секреты и не добавляйте `.env` в Git.
+
+## CI/CD (GitHub Actions)
+
+Workflow: `.github/workflows/ci.yml`.
+
+### Что проверяется на Pull Request в `devops/docker-compose`
+
+1. **Конфигурация Compose** — `docker compose config --quiet` для `compose.yaml` (сервисы `db`, `migrate`, `web`, `nginx`) и отдельно для `compose.monitoring.yaml` (Prometheus, Grafana, экспортеры). Для приложения `.env` собирается копированием `.env.example`; для мониторинга подставляются фиктивные `GRAFANA_PASSWORD`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`.
+2. **Django** — `python manage.py check`, `python manage.py makemigrations --check --dry-run` (ловит изменения моделей без миграций), `python manage.py migrate --noinput` на SQLite.
+3. **Сборка Docker-образа** — `docker build` из корня репозитория, без публикации.
+
+### Публикация
+
+Выполняется только при `push` в `devops/docker-compose` (после merge Pull Request). Образ публикуется в GitHub Container Registry:
+
+- `ghcr.io/<owner>/<repo>:<commit-sha>` — версия, привязанная к коммиту;
+- `ghcr.io/<owner>/<repo>:devops-docker-compose` — плавающий тег ветки.
+
+Pull Request публикацию не выполняет. Деплой на VM workflow не делает — образ только публикуется.
+
+### Где смотреть результат
+
+- Логи проверок — вкладка **Actions** в репозитории → запуск `CI` для PR или коммита.
+- Опубликованные образы — вкладка **Packages** → пакет с именем репозитория.
